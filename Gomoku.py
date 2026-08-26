@@ -111,7 +111,7 @@ while running:
                             free_set.remove((i, j))
                             turn = not turn
                        
-
+#test
 
     clock.tick(60)
 pygame.quit()
