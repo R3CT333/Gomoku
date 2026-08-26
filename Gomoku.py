@@ -110,8 +110,8 @@ while running:
                             occupied_set.add((i, j))
                             free_set.remove((i, j))
                             turn = not turn
+                       
 
-                                    
 
     clock.tick(60)
 pygame.quit()
