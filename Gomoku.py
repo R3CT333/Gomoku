@@ -26,6 +26,10 @@ free_set = set((i, j) for i in range(15) for j in range(15))
 black_set = set()
 white_set = set()
 
+winner = None
+
+font = pygame.font.SysFont(None, 60)
+
 clock = pygame.time.Clock()
 
 
@@ -73,12 +77,23 @@ while running:
     for px, py, color in circles_black:
         pygame.draw.circle(screen, color, (px, py), radius)
 
+
+    if winner is not None:
+        box_width, box_height = 500, 150
+        box_x = width // 2 - box_width // 2
+        box_y = height // 2 - box_height // 2
+        pygame.draw.rect(screen, white, (box_x, box_y, box_width, box_height))
+        pygame.draw.rect(screen, black, (box_x, box_y, box_width, box_height), 3)
+        text = font.render(f"{winner} hat gewonnen!", True, black)
+        text_rect = text.get_rect(center=(width // 2, height // 2))
+        screen.blit(text, text_rect)
+
     pygame.display.flip()
 
     for event in pygame.event.get():
         if event.type == pygame.QUIT:
             running = False
-        elif event.type == pygame.MOUSEBUTTONDOWN:
+        elif event.type == pygame.MOUSEBUTTONDOWN and winner is None:
             mouse_x, mouse_y = event.pos
 
             for i in range(15):
@@ -92,12 +107,13 @@ while running:
                                 circles_black.append((px, py, color))
                                 black_set.add((i, j))
                                 if check_win(i, j, 'black', black_set, white_set):
-                                    print("Schwarz gewinnt!")
+                                    winner = 'Schwarz'
+
                             else:
                                 circles_white.append((px, py, color))
                                 white_set.add((i, j))
                                 if check_win(i, j, 'white', black_set, white_set):
-                                    print("Weiß gewinnt!")
+                                    winner = 'Weiß'
                             occupied_set.add((i, j))
                             free_set.remove((i, j))
                             turn = not turn
