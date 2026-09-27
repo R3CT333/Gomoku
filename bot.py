@@ -1,55 +1,93 @@
 """
-Regelbasierter Gomoku-Bot.
-Arbeitet ausschließlich mit Grid-Koordinaten (i, j), keine Pygame-Abhängigkeit.
+Rule-based Gomoku bot.
+Works exclusively with grid coordinates (i, j), no pygame dependency.
 """
 
 from board import GRID_SIZE, WIN_LENGTH
 
 DIRECTIONS = [(1, 0), (0, 1), (1, 1), (1, -1)]
+WIN_SCORE = 100_000  # fixed value for "this is a winning move" - a game rule, not a tuning parameter
+
+DEBUG = True  # if True: prints to the console which candidates were scored how
+
+# Tunable weights: determine how strongly individual patterns are scored.
+# Deliberately kept in a dict so that later on multiple parameter sets can be
+# pitted against each other and tuned e.g. via evolution/mutation, without
+# having to change the rest of the code.
+DEFAULT_WEIGHTS = {
+    "length_base": 10,       # base of the exponential length weighting (see below)
+    "open_both_mult": 1.5,   # factor applied when both ends of a line are open
+    "open_one_mult": 1.1,    # factor applied when exactly one end is open
+    "block_weight": 1.2,     # how strongly opponent threats are weighted
+}
 
 
-def get_bot_move(own_set, opponent_set, occupied_set):
-    """Gibt die nächste Zugkoordinate (i, j) für den Bot zurück.
+def get_bot_move(own_set, opponent_set, occupied_set, weights=DEFAULT_WEIGHTS):
+    """Returns the next move coordinate (i, j) for the bot.
 
-    own_set:       Set der eigenen Steine
-    opponent_set:  Set der gegnerischen Steine
-    occupied_set:  Set aller belegten Felder (own_set | opponent_set)
+    own_set:       set of the bot's own stones
+    opponent_set:  set of the opponent's stones
+    occupied_set:  set of all occupied cells (own_set | opponent_set)
+    weights:       tunable weights (see DEFAULT_WEIGHTS), swappable later
+                   e.g. for evolutionary optimization
 
-    Prioritätenliste (v1, simpel):
-        1. Sofortigen Gewinnzug finden und spielen
-        2. Gegnerischen Gewinnzug blocken
-        3. Zug mit bester eigener Bewertung (evaluate_position) spielen
+    Approach:
+        1. Hard rule: always take an immediate winning move (if one exists)
+        2. Hard rule: always block an immediate opponent winning move
+        3. Otherwise: compute a combined score for each candidate from its
+           own build-up value plus its weighted opponent threat value, and
+           play the best one. This also takes into account dangerous but
+           not-yet-immediately-winning opponent patterns (e.g. an open
+           three), instead of only blocking them once it's already too late.
     """
     candidates = get_candidate_moves(occupied_set)
 
-    # 1. sofortigen Gewinnzug suchen
+    # 1. look for an immediate winning move (hard rule, not tunable)
     for (i, j) in candidates:
-        if evaluate_position(i, j, own_set, occupied_set) >= WIN_LENGTH:
+        if evaluate_position(i, j, own_set, occupied_set, weights) >= WIN_SCORE:
+            if DEBUG:
+                print(f"[bot] Winning move found: {(i, j)}")
             return (i, j)
 
-    # 2. gegnerischen Gewinnzug blocken
+    # 2. block an immediate opponent winning move (hard rule, not tunable)
     for (i, j) in candidates:
-        if evaluate_position(i, j, opponent_set, occupied_set) >= WIN_LENGTH:
+        if evaluate_position(i, j, opponent_set, occupied_set, weights) >= WIN_SCORE:
+            if DEBUG:
+                print(f"[bot] Blocking opponent winning move: {(i, j)}")
             return (i, j)
 
-    # 3. Fallback - Zug mit höchster eigener Bewertung
+    # 3. fallback - combined score from own build-up and opponent threat
     best_move = None
     best_score = -1
+    scored_candidates = []  # only collected for the debug output
 
     for (i, j) in candidates:
-        score = evaluate_position(i, j, own_set, occupied_set)
-        if score > best_score:
-            best_score = score
+        own_score = evaluate_position(i, j, own_set, occupied_set, weights)
+        opponent_score = evaluate_position(i, j, opponent_set, occupied_set, weights)
+        combined_score = own_score + weights["block_weight"] * opponent_score
+
+        if DEBUG:
+            scored_candidates.append((combined_score, (i, j), own_score, opponent_score))
+
+        if combined_score > best_score:
+            best_score = combined_score
             best_move = (i, j)
+
+    if DEBUG:
+        # print the 5 best candidates in descending order of combined_score
+        scored_candidates.sort(key=lambda entry: entry[0], reverse=True)
+        print(f"[bot] Fallback - top candidates (chosen: {best_move}):")
+        for combined_score, move, own_score, opponent_score in scored_candidates[:5]:
+            print(f"       {move}: combined={combined_score:.1f}  own={own_score}  opponent={opponent_score}")
 
     return best_move
 
 
 def get_candidate_moves(occupied_set, radius=2):
-    """Liefert eine Liste sinnvoller Kandidatenfelder (i, j).
+    """Returns a list of reasonable candidate moves (i, j).
 
-    - Wenn occupied_set leer ist (erster Zug): Brettmitte zurückgeben.
-    - Sonst: alle freien Felder im Umkreis `radius` um bereits gesetzte Steine.
+    - If occupied_set is empty (first move): return the board center.
+    - Otherwise: all free cells within `radius` of already placed stones.
     """
     if not occupied_set:
         center = GRID_SIZE // 2
@@ -63,68 +101,124 @@ def get_candidate_moves(occupied_set, radius=2):
                 cand_i, cand_j = stone_i + delta_i, stone_j + delta_j
 
                 if cand_i < 0 or cand_i >= GRID_SIZE or cand_j < 0 or cand_j >= GRID_SIZE:
-                    continue  # außerhalb des Bretts
+                    continue  # outside the board
                 if (cand_i, cand_j) in occupied_set:
-                    continue  # schon belegt
+                    continue  # already occupied
 
                 candidates.add((cand_i, cand_j))
 
     return list(candidates)
 
 
-def evaluate_position(i, j, player_set, occupied_set):
-    """Bewertet, wie stark ein (noch nicht gesetzter) Stein von `player_set`
-    an Position (i, j) wäre. Prüft alle 4 Richtungen und gibt die längste
-    gefundene Reihe zurück (inkl. des simulierten Steins selbst).
+def evaluate_position(i, j, player_set, occupied_set, weights=DEFAULT_WEIGHTS):
+    """Scores how strong a (not yet placed) stone of `player_set` would be
+    at position (i, j). Checks all 4 directions and returns the highest
+    score found.
+
+    Scoring logic per direction (see _score_for_line):
+        - length >= WIN_LENGTH  -> WIN_SCORE (winning move)
+        - lines without enough total room for 5 (total_potential < WIN_LENGTH)
+          count as "dead", no matter what the next cell looks like
+        - among "alive" lines, length always takes priority: a longer line
+          ALWAYS beats a shorter one, no matter how open the shorter one is
+        - among lines of equal length, more open lines are favored slightly
     """
-    best_length = 1  # der simulierte Stein selbst zählt schon als 1
+    best_score = 1  # the simulated stone itself, in case no direction adds more
 
     for dx, dy in DIRECTIONS:
-        length, _ends_open = count_direction(i, j, dx, dy, player_set, occupied_set)
-        best_length = max(best_length, length)
+        length, total_potential, open_ends = count_direction(i, j, dx, dy, player_set, occupied_set)
+        score = _score_for_line(length, total_potential, open_ends, weights)
+        best_score = max(best_score, score)
 
-    return best_length
+    return best_score
+
+
+def _score_for_line(length, total_potential, open_ends, weights):
+    """Turns the analysis of a simulated line into a score.
+
+    length:          current length of the line (including the simulated stone)
+    total_potential: maximum reachable length if the entire free run on both
+                      sides is counted in (see count_direction)
+    open_ends:       number of open ends (0, 1 or 2) - fine-grained weighting
+    weights:         tunable weights (see DEFAULT_WEIGHTS)
+
+    score = length_base ** length * openness factor.
+
+    The EXPONENTIAL length weighting matters: it ensures that every
+    additional length beats ANY possible openness difference among shorter
+    lines (length always takes priority). At the same time it makes sure the
+    gap between, say, an open four (open_ends=2, essentially unblockable
+    since it wins on two cells at once) and a regular four (open_ends=1,
+    still blockable on one side) is large enough - a purely additive bonus
+    formula (an earlier approach) only separated these two critically
+    different cases by a small fixed amount.
+    """
+    if length >= WIN_LENGTH:
+        return WIN_SCORE
+
+    if total_potential < WIN_LENGTH:
+        return length  # "dead" line - can never reach 5, barely any value
+
+    base_score = weights["length_base"] ** length
+
+    if open_ends == 2:
+        return base_score * weights["open_both_mult"]
+    elif open_ends == 1:
+        return base_score * weights["open_one_mult"]
+    else:
+        return base_score  # (practically never hit here)
 
 
 def count_direction(i, j, dx, dy, player_set, occupied_set):
-    """Zählt für eine simulierte Position (i, j), wie lang die Reihe in
-    Richtung (dx, dy) (inkl. Gegenrichtung) wäre, falls dort ein Stein von
-    `player_set` läge.
+    """Analyzes, for a simulated position (i, j), how strong the line in
+    direction (dx, dy) (including the opposite direction) would be if a
+    stone of `player_set` were placed there.
 
-    Rückgabe: (length, (front_open, back_open))
-        length:      Gesamtlänge der Reihe inkl. des simulierten Steins
-        front_open:  Ist das Feld direkt hinter dem vorderen Ende frei?
-        back_open:   Ist das Feld direkt hinter dem hinteren Ende frei?
+    Returns: (length, total_potential, open_ends)
+        length:          total length of the line, including the simulated stone
+        total_potential: maximum reachable length if the entire free run on
+                         both sides is counted in. If this value is
+                         < WIN_LENGTH, this line can NEVER become a winning
+                         line (e.g. open, but not enough room behind it) and
+                         counts as "dead".
+        open_ends:       number of ends (0, 1 or 2) whose directly adjacent
+                         cell is free - used for the fine-grained weighting
+                         between single-/double-sided open threats.
 
-    Hinweis: (i, j) selbst wird NICHT in player_set benötigt - die Funktion
-    geht davon aus, dass dort simuliert ein Stein gesetzt würde.
+    Note: (i, j) itself does NOT need to be in player_set - the function
+    assumes a stone would be simulated there.
     """
-    forward_count, front_open = _count_and_check_end(i, j, dx, dy, player_set, occupied_set)
-    backward_count, back_open = _count_and_check_end(i, j, -dx, -dy, player_set, occupied_set)
+    forward_count, forward_free_run = _count_and_check_end(i, j, dx, dy, player_set, occupied_set)
+    backward_count, backward_free_run = _count_and_check_end(i, j, -dx, -dy, player_set, occupied_set)
 
     length = forward_count + backward_count + 1
-    return length, (front_open, back_open)
+    total_potential = length + forward_free_run + backward_free_run
+    open_ends = int(forward_free_run > 0) + int(backward_free_run > 0)
+
+    return length, total_potential, open_ends
 
 
-def _is_open(pos, player_set, occupied_set):
-    """Prüft, ob ein Feld hinter dem Ende einer Reihe 'offen' ist.
-
-    Offen heißt: Feld liegt auf dem Brett UND ist nicht belegt.
-    Liegt es außerhalb des Bretts, oder ist es vom Gegner besetzt
-    (in occupied_set aber nicht in player_set), gilt es als blockiert.
+def _count_free_run(pos, dx, dy, occupied_set):
+    """Counts how many cells starting at `pos` (inclusive), in direction
+    (dx, dy), are free in a row, until either the board ends or an occupied
+    cell is hit. Used to check whether there is still enough room behind a
+    line's end for a 5-in-a-row.
     """
+    count = 0
     pi, pj = pos
 
-    if pi < 0 or pi >= GRID_SIZE or pj < 0 or pj >= GRID_SIZE:
-        return False  # außerhalb des Bretts -> blockiert
+    while 0 <= pi < GRID_SIZE and 0 <= pj < GRID_SIZE and (pi, pj) not in occupied_set:
+        count += 1
+        pi += dx
+        pj += dy
 
-    return pos not in occupied_set  # frei -> offen, belegt (Gegner) -> blockiert
+    return count
 
 
 def _count_and_check_end(i, j, dx, dy, player_set, occupied_set):
-    """Läuft von (i, j) aus in Richtung (dx, dy), solange dort eigene Steine
-    liegen, und zählt sie. Gibt danach zusätzlich zurück, ob das Feld direkt
-    hinter dem gefundenen Ende offen ist.
+    """Walks from (i, j) in direction (dx, dy) as long as there are own
+    stones there, counting them. Also returns how many free cells follow
+    right after (0 if the end is blocked).
     """
     count = 0
     step = 1
@@ -133,7 +227,7 @@ def _count_and_check_end(i, j, dx, dy, player_set, occupied_set):
         count += 1
         step += 1
 
-    end_pos = (i + step * dx, j + step * dy)  # erstes Feld, das nicht mehr passt
-    open_end = _is_open(end_pos, player_set, occupied_set)
+    end_pos = (i + step * dx, j + step * dy)  # first cell that no longer matches
+    free_run = _count_free_run(end_pos, dx, dy, occupied_set)
 
-    return count, open_end
+    return count, free_run
