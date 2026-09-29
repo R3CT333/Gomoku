@@ -16,29 +16,62 @@ bg_color = (200, 200, 255)
 
 radius = 20
 gap = 60
-turn = True  # True = Black to move, False = White to move
+
 circles_black = []
 circles_white = []
-
 occupied_set = set()
-free_set = set((i, j) for i in range(GRID_SIZE) for j in range(GRID_SIZE))
-
+free_set = set()
 black_set = set()
 white_set = set()
 
+turn = True  # True = Black to move, False = White to move
 winner = None  # None = game running, 'Draw' = tied, otherwise 'Black' / 'White'
 last_move = None  # (px, py) of the most recently placed stone, for highlighting
 
-BOT_PLAYS_WHITE = True  # bot plays White, human plays Black
+# bot settings - can be toggled at runtime via the buttons below
+BOT_ENABLED = True
+BOT_PLAYS_WHITE = True
+
+bot_button_rect = pygame.Rect(30, 30, 250, 60)
+bot_color_button_rect = pygame.Rect(30, 100, 250, 60)
+reset_button_rect = pygame.Rect(30, 170, 250, 60)
 
 font = pygame.font.SysFont(None, 60)
 
 clock = pygame.time.Clock()
 
 
+def reset_game():
+    """Resets all game state back to a fresh, empty board. Used both for
+    the initial setup and whenever the "Play again" button is clicked -
+    bot settings (BOT_ENABLED, BOT_PLAYS_WHITE) are intentionally left
+    untouched, since those are just settings, not game state."""
+    global turn, winner, last_move
+
+    circles_black.clear()
+    circles_white.clear()
+    occupied_set.clear()
+    free_set.clear()
+    free_set.update((i, j) for i in range(GRID_SIZE) for j in range(GRID_SIZE))
+    black_set.clear()
+    white_set.clear()
+
+    turn = True
+    winner = None
+    last_move = None
+
+
+def is_bot_turn():
+    """Whether it's currently the bot's turn to move, given the current
+    BOT_ENABLED/BOT_PLAYS_WHITE settings and whose turn it is."""
+    if not BOT_ENABLED:
+        return False
+    return (BOT_PLAYS_WHITE and not turn) or (not BOT_PLAYS_WHITE and turn)
+
+
 def place_stone(i, j, is_black):
     """Places a stone at grid position (i, j), updates all sets/lists,
-    checks for a win and switches the turn. Used for both human and
+    checks for a win/draw and switches the turn. Used for both human and
     bot moves."""
     global turn, winner, last_move
 
@@ -94,7 +127,7 @@ def get_hovered_cell(mouse_pos):
     py = 130 + j * gap
 
     if (mouse_x - px) ** 2 + (mouse_y - py) ** 2 > radius ** 2:
-        return None  # mouse is close to this intersection, but not close enough
+        return None  # close to this intersection, but not close enough
 
     if (i, j) in occupied_set:
         return None
@@ -102,13 +135,23 @@ def get_hovered_cell(mouse_pos):
     return i, j
 
 
+def draw_button(rect, bg_color, text, text_color=black, border_color=black):
+    """Draws a simple rectangular button with centered text. Used for the
+    bot on/off, bot color and reset buttons to avoid repeating the same
+    draw/border/label code three times."""
+    pygame.draw.rect(screen, bg_color, rect)
+    pygame.draw.rect(screen, border_color, rect, 3)
+    label = font.render(text, True, text_color)
+    screen.blit(label, label.get_rect(center=rect.center))
+
+
 def draw_board():
-    """Draws the current game state (grid, stones, last-move highlight,
-    hover preview, winner overlay) and flips the display. Pulled out into
-    its own function so it can be called on demand - e.g. right after the
-    human's move, to render it immediately before the (potentially slow)
-    bot calculation starts, instead of only picking it up on the next loop
-    iteration."""
+    """Draws the current game state (grid, stones, hover preview, last-move
+    highlight, buttons, winner overlay) and flips the display. Pulled out
+    into its own function so it can be called on demand - e.g. right after
+    the human's move, to render it immediately before the (potentially
+    slow) bot calculation starts, instead of only picking it up on the
+    next loop iteration."""
     screen.fill(bg_color)
 
     for px in range(0, GRID_SIZE * gap, gap):
@@ -123,8 +166,7 @@ def draw_board():
         pygame.draw.circle(screen, color, (px, py), radius)
 
     # hover preview - only while it's the human's turn and the game is running
-    is_human_turn = winner is None and not (BOT_PLAYS_WHITE and not turn)
-    if is_human_turn:
+    if winner is None and not is_bot_turn():
         hovered = get_hovered_cell(pygame.mouse.get_pos())
         if hovered is not None:
             i, j = hovered
@@ -133,7 +175,7 @@ def draw_board():
             preview_color = black if turn else white
 
             # circles with alpha need their own surface - drawing directly
-            # onto `screen` with a color tuple ignores transparency
+            # onto `screen` with a plain color tuple ignores transparency
             preview_surface = pygame.Surface((radius * 2, radius * 2), pygame.SRCALPHA)
             pygame.draw.circle(preview_surface, (*preview_color, 120), (radius, radius), radius)
             screen.blit(preview_surface, (px - radius, py - radius))
@@ -142,6 +184,18 @@ def draw_board():
     if last_move is not None:
         last_px, last_py = last_move
         pygame.draw.circle(screen, (255, 0, 0), (last_px, last_py), radius, 3)
+
+    # buttons
+    draw_button(reset_button_rect, (200, 200, 200), "Play again")
+
+    bot_button_color = (100, 200, 100) if BOT_ENABLED else (180, 180, 180)
+    draw_button(bot_button_rect, bot_button_color, "Bot: ON" if BOT_ENABLED else "Bot: OFF")
+
+    bot_color_text = "Bot: White" if BOT_PLAYS_WHITE else "Bot: Black"
+    bot_color_bg = (180, 180, 255) if BOT_ENABLED else (210, 210, 210)
+    bot_color_text_color = black if BOT_ENABLED else (130, 130, 130)
+    bot_color_border = black if BOT_ENABLED else (150, 150, 150)
+    draw_button(bot_color_button_rect, bot_color_bg, bot_color_text, bot_color_text_color, bot_color_border)
 
     # winner overlay
     if winner is not None:
@@ -158,6 +212,8 @@ def draw_board():
     pygame.display.flip()
 
 
+reset_game()
+
 running = True
 while running:
     draw_board()
@@ -165,11 +221,24 @@ while running:
     for event in pygame.event.get():
         if event.type == pygame.QUIT:
             running = False
-        elif event.type == pygame.MOUSEBUTTONDOWN and winner is None:
-            # only react if it's currently the human's turn
-            if BOT_PLAYS_WHITE and not turn:
+        elif event.type == pygame.MOUSEBUTTONDOWN:
+            if reset_button_rect.collidepoint(event.pos):
+                reset_game()
                 continue
 
+            if bot_button_rect.collidepoint(event.pos):
+                BOT_ENABLED = not BOT_ENABLED
+                continue
+
+            if bot_color_button_rect.collidepoint(event.pos):
+                if BOT_ENABLED:
+                    BOT_PLAYS_WHITE = not BOT_PLAYS_WHITE
+                continue
+
+            if winner is not None or is_bot_turn():
+                continue
+
+            # human move
             clicked = get_hovered_cell(event.pos)
             if clicked is not None:
                 i, j = clicked
@@ -178,9 +247,10 @@ while running:
                               # before the (slow) bot calculation below
 
     # bot move: runs outside the event loop, since it's not tied to a click
-    if winner is None and BOT_PLAYS_WHITE and not turn:
-        bot_i, bot_j = get_bot_move(white_set, black_set, occupied_set)
-        place_stone(bot_i, bot_j, is_black=False)
+    if winner is None and is_bot_turn():
+        own_set, opponent_set = (white_set, black_set) if BOT_PLAYS_WHITE else (black_set, white_set)
+        bot_i, bot_j = get_bot_move(own_set, opponent_set, occupied_set)
+        place_stone(bot_i, bot_j, is_black=not BOT_PLAYS_WHITE)
 
     clock.tick(60)
 

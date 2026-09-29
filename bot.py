@@ -3,12 +3,24 @@ Rule-based Gomoku bot.
 Works exclusively with grid coordinates (i, j), no pygame dependency.
 """
 
+import random
+
 from board import GRID_SIZE, WIN_LENGTH
 
 DIRECTIONS = [(1, 0), (0, 1), (1, 1), (1, -1)]
 WIN_SCORE = 100_000  # fixed value for "this is a winning move" - a game rule, not a tuning parameter
 
 DEBUG = True  # if True: prints to the console which candidates were scored how
+
+# How close a candidate's score must be to the best one to still be
+# considered "equally good" and eligible for random selection in the
+# fallback step. Kept relative (percentage), not a fixed number, since raw
+# scores range from ~1 to 10,000+ depending on line length. Thanks to the
+# exponential length weighting below, two different lengths are always at
+# least ~10x apart - a small percentage like this can therefore never pull
+# in a genuinely weaker move, only vary the choice among truly equal ones.
+RANDOM_TOLERANCE_RATIO = 0.03
+RANDOM_TOLERANCE_MIN = 2  # small absolute floor, so low-magnitude scores (early game) still get some variety
 
 # Tunable weights: determine how strongly individual patterns are scored.
 # Deliberately kept in a dict so that later on multiple parameter sets can be
@@ -18,7 +30,7 @@ DEFAULT_WEIGHTS = {
     "length_base": 10,       # base of the exponential length weighting (see below)
     "open_both_mult": 1.5,   # factor applied when both ends of a line are open
     "open_one_mult": 1.1,    # factor applied when exactly one end is open
-    "block_weight": 1.1,     # how strongly opponent threats are weighted
+    "block_weight": 1.2,     # how strongly opponent threats are weighted
 }
 
 
@@ -35,10 +47,12 @@ def get_bot_move(own_set, opponent_set, occupied_set, weights=DEFAULT_WEIGHTS):
         1. Hard rule: always take an immediate winning move (if one exists)
         2. Hard rule: always block an immediate opponent winning move
         3. Otherwise: compute a combined score for each candidate from its
-           own build-up value plus its weighted opponent threat value, and
-           play the best one. This also takes into account dangerous but
-           not-yet-immediately-winning opponent patterns (e.g. an open
-           three), instead of only blocking them once it's already too late.
+           own build-up value plus its weighted opponent threat value. Among
+           all candidates within RANDOM_TOLERANCE_RATIO of the best score,
+           pick one at random - this keeps play strength unchanged (only
+           genuinely equal moves are considered) while avoiding fully
+           deterministic play, so the bot doesn't react identically every
+           time to the same opening.
     """
     candidates = get_candidate_moves(occupied_set)
 
@@ -57,37 +71,34 @@ def get_bot_move(own_set, opponent_set, occupied_set, weights=DEFAULT_WEIGHTS):
             return (i, j)
 
     # 3. fallback - combined score from own build-up and opponent threat
-    best_move = None
-    best_score = -1
-    scored_candidates = []  # only collected for the debug output
+    scored_candidates = []  # (combined_score, move, own_score, opponent_score)
 
     for (i, j) in candidates:
         own_score = evaluate_position(i, j, own_set, occupied_set, weights)
         opponent_score = evaluate_position(i, j, opponent_set, occupied_set, weights)
         combined_score = own_score + weights["block_weight"] * opponent_score
+        scored_candidates.append((combined_score, (i, j), own_score, opponent_score))
 
-        if DEBUG:
-            scored_candidates.append((combined_score, (i, j), own_score, opponent_score))
+    best_score = max(entry[0] for entry in scored_candidates)
+    tolerance = max(best_score * RANDOM_TOLERANCE_RATIO, RANDOM_TOLERANCE_MIN)
 
-        if combined_score > best_score:
-            best_score = combined_score
-            best_move = (i, j)
+    # all candidates close enough to the best score count as "equally good"
+    near_best = [entry for entry in scored_candidates if entry[0] >= best_score - tolerance]
+    best_move = random.choice(near_best)[1]
 
     if DEBUG:
-        # print the 5 best candidates in descending order of combined_score
         scored_candidates.sort(key=lambda entry: entry[0], reverse=True)
-        print(f"[bot] Fallback - top candidates (chosen: {best_move}):")
+        print(f"[bot] Fallback - top candidates ({len(near_best)} within tolerance, chosen: {best_move}):")
         for combined_score, move, own_score, opponent_score in scored_candidates[:5]:
             print(f"       {move}: combined={combined_score:.1f}  own={own_score}  opponent={opponent_score}")
 
     return best_move
 
 
-
 def is_draw(occupied_set, set_a, set_b):
     """Returns True if the game is a guaranteed draw: no player can ever
     reach a 5-in-a-row anymore.
- 
+
     Reuses the same "dead line" check the bot already applies to single
     candidate moves (see count_direction / total_potential), just applied
     across every current candidate cell and both players. If not a single
@@ -96,14 +107,14 @@ def is_draw(occupied_set, set_a, set_b):
     longer be won by anyone.
     """
     candidates = get_candidate_moves(occupied_set)
- 
+
     for player_set in (set_a, set_b):
         for (i, j) in candidates:
             for dx, dy in DIRECTIONS:
                 _length, total_potential, _open_ends = count_direction(i, j, dx, dy, player_set, occupied_set)
                 if total_potential >= WIN_LENGTH:
                     return False  # a win is still theoretically possible here
- 
+
     return True
 
 
