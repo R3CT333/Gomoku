@@ -18,7 +18,7 @@ DEFAULT_WEIGHTS = {
     "length_base": 10,       # base of the exponential length weighting (see below)
     "open_both_mult": 1.5,   # factor applied when both ends of a line are open
     "open_one_mult": 1.1,    # factor applied when exactly one end is open
-    "block_weight": 1.2,     # how strongly opponent threats are weighted
+    "block_weight": 1.1,     # how strongly opponent threats are weighted
 }
 
 
@@ -81,6 +81,30 @@ def get_bot_move(own_set, opponent_set, occupied_set, weights=DEFAULT_WEIGHTS):
             print(f"       {move}: combined={combined_score:.1f}  own={own_score}  opponent={opponent_score}")
 
     return best_move
+
+
+
+def is_draw(occupied_set, set_a, set_b):
+    """Returns True if the game is a guaranteed draw: no player can ever
+    reach a 5-in-a-row anymore.
+ 
+    Reuses the same "dead line" check the bot already applies to single
+    candidate moves (see count_direction / total_potential), just applied
+    across every current candidate cell and both players. If not a single
+    candidate cell, for either player, in any direction, still has enough
+    room for a 5-in-a-row (total_potential >= WIN_LENGTH), the game can no
+    longer be won by anyone.
+    """
+    candidates = get_candidate_moves(occupied_set)
+ 
+    for player_set in (set_a, set_b):
+        for (i, j) in candidates:
+            for dx, dy in DIRECTIONS:
+                _length, total_potential, _open_ends = count_direction(i, j, dx, dy, player_set, occupied_set)
+                if total_potential >= WIN_LENGTH:
+                    return False  # a win is still theoretically possible here
+ 
+    return True
 
 
 def get_candidate_moves(occupied_set, radius=2):
