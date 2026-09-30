@@ -14,8 +14,24 @@ white = (255, 255, 255)
 black = (0, 0, 0)
 bg_color = (200, 200, 255)
 
-radius = 20
-gap = 60
+# The board always renders at the same total pixel size, no matter how many
+# cells GRID_SIZE has
+TARGET_BOARD_PIXEL_SIZE = 840  # matches the original 15x15 look (14 * 60)
+gap = TARGET_BOARD_PIXEL_SIZE / (GRID_SIZE - 1)
+radius = max(3, round(gap / 3))  # keep the original 20/60 stone-to-gap ratio
+
+BOARD_LEFT = 480
+BOARD_TOP = 130
+BOARD_PIXEL_SIZE = TARGET_BOARD_PIXEL_SIZE
+BOARD_RIGHT = BOARD_LEFT + BOARD_PIXEL_SIZE
+BOARD_BOTTOM = BOARD_TOP + BOARD_PIXEL_SIZE
+
+
+def grid_to_px(i, j):
+    """Converts a grid coordinate (i, j) to pixel coordinates (px, py).
+    Rounded to whole pixels since `gap` isn't necessarily a whole number
+    once it's derived from TARGET_BOARD_PIXEL_SIZE / (GRID_SIZE - 1)."""
+    return round(BOARD_LEFT + i * gap), round(BOARD_TOP + j * gap)
 
 circles_black = []
 circles_white = []
@@ -77,8 +93,7 @@ def place_stone(i, j, is_black):
 
     assert (i, j) not in occupied_set, f"Cell {(i, j)} is already occupied!"
 
-    px = 480 + i * gap
-    py = 130 + j * gap
+    px, py = grid_to_px(i, j)
     color = black if is_black else white
 
     last_move = (px, py)
@@ -117,14 +132,13 @@ def get_hovered_cell(mouse_pos):
     """
     mouse_x, mouse_y = mouse_pos
 
-    i = round((mouse_x - 480) / gap)
-    j = round((mouse_y - 130) / gap)
+    i = round((mouse_x - BOARD_LEFT) / gap)
+    j = round((mouse_y - BOARD_TOP) / gap)
 
     if i < 0 or i >= GRID_SIZE or j < 0 or j >= GRID_SIZE:
         return None
 
-    px = 480 + i * gap
-    py = 130 + j * gap
+    px, py = grid_to_px(i, j)
 
     if (mouse_x - px) ** 2 + (mouse_y - py) ** 2 > radius ** 2:
         return None  # close to this intersection, but not close enough
@@ -154,11 +168,13 @@ def draw_board():
     next loop iteration."""
     screen.fill(bg_color)
 
-    for px in range(0, GRID_SIZE * gap, gap):
-        pygame.draw.line(screen, black, (px + 480, 130), (px + 480, 970), 3)
+    for i in range(GRID_SIZE):
+        px, _ = grid_to_px(i, 0)
+        pygame.draw.line(screen, black, (px, BOARD_TOP), (px, BOARD_BOTTOM), 3)
 
-    for py in range(0, GRID_SIZE * gap, gap):
-        pygame.draw.line(screen, black, (480, py + 130), (1320, py + 130), 3)
+    for j in range(GRID_SIZE):
+        _, py = grid_to_px(0, j)
+        pygame.draw.line(screen, black, (BOARD_LEFT, py), (BOARD_RIGHT, py), 3)
 
     for px, py, color in circles_white:
         pygame.draw.circle(screen, color, (px, py), radius)
@@ -170,8 +186,7 @@ def draw_board():
         hovered = get_hovered_cell(pygame.mouse.get_pos())
         if hovered is not None:
             i, j = hovered
-            px = 480 + i * gap
-            py = 130 + j * gap
+            px, py = grid_to_px(i, j)
             preview_color = black if turn else white
 
             # circles with alpha need their own surface - drawing directly
