@@ -12,10 +12,15 @@ pygame.display.set_caption("Gomoku")
 
 white = (255, 255, 255)
 black = (0, 0, 0)
-bg_color = (200, 200, 255)
+bg_color = (92, 64, 42)  # dark wood brown, the table the board sits on
+board_color = (222, 184, 135)  # lighter wood tone for the board itself
+text_light = (245, 235, 215)  # cream, readable on the dark background
 
 # The board always renders at the same total pixel size, no matter how many
-# cells GRID_SIZE has
+# cells GRID_SIZE has - gap (cell spacing) and radius (stone size) are
+# derived from that fixed size instead of being fixed themselves. More
+# cells -> smaller gap/radius (tighter grid), fewer cells -> larger
+# gap/radius (bigger stones), while the board as a whole stays the same size.
 TARGET_BOARD_PIXEL_SIZE = 840  # matches the original 15x15 look (14 * 60)
 gap = TARGET_BOARD_PIXEL_SIZE / (GRID_SIZE - 1)
 radius = max(3, round(gap / 3))  # keep the original 20/60 stone-to-gap ratio
@@ -25,6 +30,13 @@ BOARD_TOP = 130
 BOARD_PIXEL_SIZE = TARGET_BOARD_PIXEL_SIZE
 BOARD_RIGHT = BOARD_LEFT + BOARD_PIXEL_SIZE
 BOARD_BOTTOM = BOARD_TOP + BOARD_PIXEL_SIZE
+BOARD_MARGIN = 25  # extra wood panel around the grid
+
+# game-over box to the right of the board, with its own "New game" button
+banner_rect = pygame.Rect(0, 0, 500, 190)
+banner_rect.center = ((BOARD_RIGHT + BOARD_MARGIN + width) // 2, BOARD_TOP + BOARD_PIXEL_SIZE // 2)
+banner_button_rect = pygame.Rect(0, 0, 250, 60)
+banner_button_rect.center = (banner_rect.centerx, banner_rect.centery + 45)
 
 
 def grid_to_px(i, j):
@@ -53,6 +65,9 @@ bot_color_button_rect = pygame.Rect(30, 100, 250, 60)
 reset_button_rect = pygame.Rect(30, 170, 250, 60)
 
 font = pygame.font.SysFont(None, 60)
+title_font = pygame.font.SysFont(None, 90)
+status_font = pygame.font.SysFont(None, 46)
+banner_font = pygame.font.SysFont(None, 80)
 
 clock = pygame.time.Clock()
 
@@ -150,23 +165,32 @@ def get_hovered_cell(mouse_pos):
 
 
 def draw_button(rect, bg_color, text, text_color=black, border_color=black):
-    """Draws a simple rectangular button with centered text. Used for the
-    bot on/off, bot color and reset buttons to avoid repeating the same
-    draw/border/label code three times."""
-    pygame.draw.rect(screen, bg_color, rect)
-    pygame.draw.rect(screen, border_color, rect, 3)
+    """Draws a rounded button with centered text, slightly brightened while
+    the mouse hovers over it. Used for the bot on/off, bot color and reset
+    buttons to avoid repeating the same draw/border/label code three times."""
+    if rect.collidepoint(pygame.mouse.get_pos()):
+        bg_color = tuple(min(255, c + 25) for c in bg_color)  # hover effect
+    pygame.draw.rect(screen, bg_color, rect, border_radius=12)
+    pygame.draw.rect(screen, border_color, rect, 3, border_radius=12)
     label = font.render(text, True, text_color)
     screen.blit(label, label.get_rect(center=rect.center))
 
 
 def draw_board():
     """Draws the current game state (grid, stones, hover preview, last-move
-    highlight, buttons, winner overlay) and flips the display. Pulled out
+    highlight, buttons, title/status line) and flips the display. Pulled out
     into its own function so it can be called on demand - e.g. right after
     the human's move, to render it immediately before the (potentially
     slow) bot calculation starts, instead of only picking it up on the
     next loop iteration."""
     screen.fill(bg_color)
+
+    # board surface: a lighter wood panel slightly larger than the grid
+    board_panel = pygame.Rect(
+        BOARD_LEFT - BOARD_MARGIN, BOARD_TOP - BOARD_MARGIN,
+        BOARD_PIXEL_SIZE + 2 * BOARD_MARGIN, BOARD_PIXEL_SIZE + 2 * BOARD_MARGIN,
+    )
+    pygame.draw.rect(screen, board_color, board_panel, border_radius=10)
 
     for i in range(GRID_SIZE):
         px, _ = grid_to_px(i, 0)
@@ -174,12 +198,30 @@ def draw_board():
 
     for j in range(GRID_SIZE):
         _, py = grid_to_px(0, j)
-        pygame.draw.line(screen, black, (BOARD_LEFT, py), (BOARD_RIGHT, py), 3)
+        pygame.draw.line(screen, black, (BOARD_LEFT, py), (BOARD_RIGHT, py), 3)  # odd width keeps lines exactly centered
 
     for px, py, color in circles_white:
         pygame.draw.circle(screen, color, (px, py), radius)
+        pygame.draw.circle(screen, black, (px, py), radius, 2)  # outline so white stones stand out
     for px, py, color in circles_black:
         pygame.draw.circle(screen, color, (px, py), radius)
+
+    # title and status line above the board (replaces the old winner popup
+    # that covered the board)
+    board_center_x = BOARD_LEFT + BOARD_PIXEL_SIZE // 2
+    title = title_font.render("Gomoku", True, text_light)
+    screen.blit(title, title.get_rect(center=(board_center_x, 40)))
+
+    if winner == 'Draw':
+        status_text = "It's a draw!"
+    elif winner is not None:
+        status_text = f"{winner} wins!"
+    elif is_bot_turn():
+        status_text = "Bot is thinking..."
+    else:
+        status_text = "Black's turn" if turn else "White's turn"
+    status = status_font.render(status_text, True, text_light)
+    screen.blit(status, status.get_rect(center=(board_center_x, 84)))
 
     # hover preview - only while it's the human's turn and the game is running
     if winner is None and not is_bot_turn():
@@ -201,7 +243,7 @@ def draw_board():
         pygame.draw.circle(screen, (255, 0, 0), (last_px, last_py), radius, 3)
 
     # buttons
-    draw_button(reset_button_rect, (200, 200, 200), "Play again")
+    draw_button(reset_button_rect, (225, 205, 170), "New game")
 
     bot_button_color = (100, 200, 100) if BOT_ENABLED else (180, 180, 180)
     draw_button(bot_button_rect, bot_button_color, "Bot: ON" if BOT_ENABLED else "Bot: OFF")
@@ -212,17 +254,21 @@ def draw_board():
     bot_color_border = black if BOT_ENABLED else (150, 150, 150)
     draw_button(bot_color_button_rect, bot_color_bg, bot_color_text, bot_color_text_color, bot_color_border)
 
-    # winner overlay
+    # game over: dim the board (stones stay visible) and show a big result
+    # box next to it, so it's obvious the game has ended without covering
+    # the board
     if winner is not None:
-        box_width, box_height = 400, 150
-        box_x = width // 2 - box_width // 2
-        box_y = height // 2 - box_height // 2
-        pygame.draw.rect(screen, white, (box_x, box_y, box_width, box_height))
-        pygame.draw.rect(screen, black, (box_x, box_y, box_width, box_height), 3)
-        text_str = "It's a draw!" if winner == 'Draw' else f"{winner} wins!"
-        text = font.render(text_str, True, black)
-        text_rect = text.get_rect(center=(width // 2, height // 2))
-        screen.blit(text, text_rect)
+        veil = pygame.Surface(board_panel.size, pygame.SRCALPHA)
+        pygame.draw.rect(veil, (0, 0, 0, 110), veil.get_rect(), border_radius=10)
+        screen.blit(veil, board_panel.topleft)
+
+        pygame.draw.rect(screen, board_color, banner_rect, border_radius=16)
+        pygame.draw.rect(screen, black, banner_rect, 4, border_radius=16)
+
+        result_text = "It's a draw!" if winner == 'Draw' else f"{winner} wins!"
+        result = banner_font.render(result_text, True, black)
+        screen.blit(result, result.get_rect(center=(banner_rect.centerx, banner_rect.centery - 30)))
+        draw_button(banner_button_rect, (225, 205, 170), "New game")
 
     pygame.display.flip()
 
@@ -236,8 +282,10 @@ while running:
     for event in pygame.event.get():
         if event.type == pygame.QUIT:
             running = False
-        elif event.type == pygame.MOUSEBUTTONDOWN:
-            if reset_button_rect.collidepoint(event.pos):
+        elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:  # left click only 
+            if reset_button_rect.collidepoint(event.pos) or (
+                winner is not None and banner_button_rect.collidepoint(event.pos)
+            ):
                 reset_game()
                 continue
 
